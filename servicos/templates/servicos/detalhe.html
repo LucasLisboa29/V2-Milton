@@ -12,6 +12,18 @@
 <div class="acoes"><a class="botao secundario" href="{% url 'servicos:editar' servico.pk %}">Editar serviço</a></div>
 
 <section class="cartao">
+  <h2>Excluir serviço</h2>
+  {% if servico.recebimentos.exists %}
+    <p class="nota">Este serviço possui recebimentos e não pode ser excluído.</p>
+  {% else %}
+    <p class="nota">A exclusão remove o serviço e seus lançamentos. Esta ação não pode ser desfeita.</p>
+    <form method="post" action="{% url 'servicos:excluir' servico.pk %}" onsubmit="return confirm('Excluir este serviço permanentemente?');">
+      {% csrf_token %}<button class="botao perigo" type="submit">Excluir serviço</button>
+    </form>
+  {% endif %}
+</section>
+
+<section class="cartao">
   <h2>Situação do serviço</h2>
   {% if servico.situacao == 'EM_ANDAMENTO' %}
     <div class="acoes">

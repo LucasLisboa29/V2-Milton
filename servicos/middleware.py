@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib.auth.views import redirect_to_login
 from django.urls import reverse
 
-ROTAS_PUBLICAS = ('/static/',)
+ROTAS_PUBLICAS = ('/static/', '/recuperar-senha/', '/redefinir-senha/')
 
 
 class LoginObrigatorioMiddleware:

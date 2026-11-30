@@ -3,6 +3,7 @@
 import uuid
 
 from django import forms
+from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
 
 from . import dominio
@@ -145,6 +146,48 @@ class RecebimentoForm(forms.Form):
     observacao = forms.CharField(label='Observação (opcional)', max_length=200, required=False)
     def clean_valor(self):
         return _ler('valor', dominio.ler_dinheiro, self.cleaned_data['valor'], permitir_zero=False)
+
+
+class FiltroServicosForm(forms.Form):
+    busca = forms.CharField(required=False, label='Cliente')
+    data_inicio = forms.DateField(required=False, label='De', widget=forms.DateInput(attrs={'type': 'date'}))
+    data_fim = forms.DateField(required=False, label='Até', widget=forms.DateInput(attrs={'type': 'date'}))
+    situacao = forms.ChoiceField(required=False, label='Situação', choices=[('', 'Todas')] + list(Servico.Situacao.choices))
+
+    def clean(self):
+        dados = super().clean()
+        if dados.get('data_inicio') and dados.get('data_fim') and dados['data_inicio'] > dados['data_fim']:
+            raise forms.ValidationError('A data inicial deve ser anterior à data final.')
+        return dados
+
+
+class SolicitarCodigoForm(forms.Form):
+    email = forms.EmailField(label='E-mail cadastrado', widget=forms.EmailInput(attrs={'autocomplete': 'email'}))
+
+
+class RedefinirSenhaCodigoForm(forms.Form):
+    email = forms.EmailField(label='E-mail cadastrado', widget=forms.EmailInput(attrs={'autocomplete': 'email'}))
+    codigo = forms.CharField(label='Código de verificação', min_length=6, max_length=6,
+                             widget=forms.TextInput(attrs={'inputmode': 'numeric', 'autocomplete': 'one-time-code'}))
+    nova_senha1 = forms.CharField(label='Nova senha', widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}))
+    nova_senha2 = forms.CharField(label='Confirme a nova senha', widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}))
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        dados = super().clean()
+        senha = dados.get('nova_senha1')
+        confirmacao = dados.get('nova_senha2')
+        if senha and confirmacao and senha != confirmacao:
+            self.add_error('nova_senha2', 'As senhas não coincidem.')
+        elif senha and self.user:
+            try:
+                validate_password(senha, self.user)
+            except forms.ValidationError as erro:
+                self.add_error('nova_senha1', erro)
+        return dados
 
 
 class DecisaoOrcamentoForm(forms.Form):

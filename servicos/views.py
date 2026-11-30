@@ -1,9 +1,15 @@
+import hmac
+import secrets
+
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth import views as auth_views
 from django.core.cache import cache
+from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from calendar import monthrange
 from datetime import date
 from django.http import Http404
@@ -11,7 +17,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from . import dominio
-from .forms import (ConfiguracaoForm, DecisaoOrcamentoForm, DeslocamentoForm, MaterialForm, PrecoForm, RecebimentoForm, ServicoForm, TempoForm,
+from .forms import (ConfiguracaoForm, DecisaoOrcamentoForm, DeslocamentoForm, FiltroServicosForm, MaterialForm, PrecoForm, RecebimentoForm, RedefinirSenhaCodigoForm, ServicoForm, SolicitarCodigoForm, TempoForm,
                     centavos_para_texto)
 from .forms import MotivoCancelamentoForm
 from .models import Cliente, Configuracao, Deslocamento, EventoServico, Material, Recebimento, Servico, Tempo, normalizar
@@ -48,6 +54,53 @@ class EntrarView(auth_views.LoginView):
         return super().form_valid(form)
 
 
+def solicitar_codigo(request):
+    form = SolicitarCodigoForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        email = form.cleaned_data['email'].strip().lower()
+        ip_key = f'recuperacao-ip:{request.META.get("REMOTE_ADDR", "")}'
+        if cache.get(ip_key, 0) < 5:
+            cache.set(ip_key, cache.get(ip_key, 0) + 1, 15 * 60)
+            usuarios = get_user_model().objects.filter(email__iexact=email, is_active=True)
+            usuario = usuarios.first() if usuarios.count() == 1 else None
+            if usuario and usuario.email:
+                codigo = f'{secrets.randbelow(1_000_000):06d}'
+                cache.set(f'recuperacao-codigo:{email}', salted_hmac('recuperacao-senha', codigo).hexdigest(), 10 * 60)
+                cache.delete(f'recuperacao-tentativas:{email}')
+                send_mail('Código de recuperação de acesso',
+                          f'Seu código de verificação é {codigo}. Ele expira em 10 minutos.',
+                          None, [usuario.email], fail_silently=True)
+        messages.success(request, 'Se o e-mail estiver cadastrado, você receberá um código em instantes.')
+        return redirect('servicos:recuperar_senha')
+    return render(request, 'servicos/recuperar_senha.html', {'form': form})
+
+
+def redefinir_senha_codigo(request):
+    email = request.POST.get('email', '').strip().lower() if request.method == 'POST' else ''
+    usuarios = get_user_model().objects.filter(email__iexact=email, is_active=True) if email else get_user_model().objects.none()
+    usuario = usuarios.first() if usuarios.count() == 1 else None
+    form = RedefinirSenhaCodigoForm(request.POST or None, user=usuario)
+    if request.method == 'POST' and form.is_valid():
+        email = form.cleaned_data['email'].strip().lower()
+        usuarios = get_user_model().objects.filter(email__iexact=email, is_active=True)
+        usuario = usuarios.first() if usuarios.count() == 1 else None
+        chave = f'recuperacao-codigo:{email}'
+        tentativas = f'recuperacao-tentativas:{email}'
+        esperado = cache.get(chave)
+        fornecido = salted_hmac('recuperacao-senha', form.cleaned_data['codigo']).hexdigest()
+        if (usuario and esperado and cache.get(tentativas, 0) < 5
+                and hmac.compare_digest(esperado, fornecido)):
+            usuario.set_password(form.cleaned_data['nova_senha1'])
+            usuario.save(update_fields=['password'])
+            cache.delete(chave)
+            cache.delete(tentativas)
+            messages.success(request, 'Senha alterada. Entre com sua nova senha.')
+            return redirect('login')
+        cache.set(tentativas, cache.get(tentativas, 0) + 1, 10 * 60)
+        messages.error(request, 'Código inválido ou expirado. Solicite outro código e tente novamente.')
+    return render(request, 'servicos/redefinir_senha.html', {'form': form})
+
+
 def configuracao(request):
     """RF-02: os novos valores valem só para os próximos lançamentos (RN-05)."""
     config = Configuracao.atual()
@@ -71,13 +124,33 @@ def configuracao(request):
 
 def lista(request):
     """RF-06 e RF-22: do mais recente para o mais antigo, com busca por cliente."""
-    busca = request.GET.get('busca', '').strip()
+    form = FiltroServicosForm(request.GET or None)
     servicos = (Servico.objects.select_related('cliente')
                 .prefetch_related('materiais', 'deslocamentos', 'tempos'))
-    if busca:
-        servicos = servicos.filter(cliente__nome_busca__contains=normalizar(busca))
+    if form.is_valid():
+        dados = form.cleaned_data
+        if dados['busca']:
+            servicos = servicos.filter(cliente__nome_busca__contains=normalizar(dados['busca']))
+        if dados['data_inicio']:
+            servicos = servicos.filter(data__gte=dados['data_inicio'])
+        if dados['data_fim']:
+            servicos = servicos.filter(data__lte=dados['data_fim'])
+        if dados['situacao']:
+            servicos = servicos.filter(situacao=dados['situacao'])
     linhas = [(s, s.resumo()) for s in servicos]
-    return render(request, 'servicos/lista.html', {'linhas': linhas, 'busca': busca})
+    return render(request, 'servicos/lista.html', {'linhas': linhas, 'form': form})
+
+
+@require_POST
+def excluir_servico(request, pk):
+    with transaction.atomic():
+        servico = get_object_or_404(Servico.objects.select_for_update(), pk=pk)
+        if servico.recebimentos.exists():
+            messages.error(request, 'Não é possível excluir um serviço que possui recebimentos.')
+        else:
+            servico.delete()
+            messages.success(request, 'Serviço excluído.')
+    return redirect('servicos:lista')
 
 
 def a_receber(request):

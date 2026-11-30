@@ -3,9 +3,12 @@
 {% block conteudo %}
 <div class="acoes"><a class="botao largo" href="{% url 'servicos:novo' %}">+ Novo serviço</a></div>
 
-<form class="busca" method="get">
-  <input type="text" name="busca" value="{{ busca }}" placeholder="Buscar pelo nome do cliente" aria-label="Buscar pelo nome do cliente">
-  <button type="submit" class="botao secundario">Buscar</button>
+<form class="cartao" method="get">
+  {{ form.non_field_errors }}
+  <label for="id_busca">Buscar pelo nome do cliente</label>{{ form.busca }}
+  <div class="busca">{{ form.data_inicio.label_tag }}{{ form.data_inicio }}{{ form.data_fim.label_tag }}{{ form.data_fim }}</div>
+  <label for="id_situacao">Situação</label>{{ form.situacao }}
+  <div class="acoes"><button type="submit" class="botao secundario">Aplicar filtros</button><a class="botao secundario" href="{% url 'servicos:lista' %}">Limpar</a></div>
 </form>
 
 {% for servico, resumo in linhas %}

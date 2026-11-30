@@ -21,6 +21,9 @@ app_name = 'servicos'
 
 urlpatterns = [
     path('', views.lista, name='lista'),
+    path('recuperar-senha/', views.solicitar_codigo, name='recuperar_senha'),
+    path('redefinir-senha/', views.redefinir_senha_codigo, name='redefinir_senha'),
+    path('servicos/<int:pk>/excluir/', views.excluir_servico, name='excluir'),
     path('servicos/novo/', views.novo, name='novo'),
     path('servicos/<int:pk>/', views.detalhe, name='detalhe'),
     path('servicos/<int:pk>/editar/', views.editar, name='editar'),

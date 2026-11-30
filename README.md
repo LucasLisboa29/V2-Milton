@@ -25,7 +25,7 @@ python manage.py runserver
 
 Abra http://localhost:8000 e entre com o usuário criado.
 
-## Deploy na Vercel
+## Deploy Vercel (alternativo)
 
 O disco da Vercel é apagado entre as requisições, então o banco precisa ser um **PostgreSQL externo** (o plano gratuito do [Neon](https://neon.tech) atende; dá para criar pela aba *Storage* da Vercel).
 
@@ -36,11 +36,25 @@ O disco da Vercel é apagado entre as requisições, então o banco precisa ser 
    ```bash
    set DATABASE_URL=postgresql://...      # Linux/macOS: export DATABASE_URL=...
    python manage.py migrate
+   python manage.py createcachetable django_cache
+   python manage.py collectstatic --noinput
    python manage.py createsuperuser
    ```
 3. Faça *Redeploy* na Vercel.
 
 Na Vercel, o `DEBUG` fica desligado por padrão. Sem `DJANGO_SECRET_KEY` ou sem `DATABASE_URL`, o site não sobe e o log mostra qual variável falta.
+
+## Homologação (Render)
+
+O arquivo `render.yaml` descreve uma aplicação web Python e um PostgreSQL separados para homologação. Para preparar o ambiente:
+
+1. Envie este repositório ao provedor Git conectado ao Render e crie um **Blueprint** apontando para ele; confira o plano/custo do PostgreSQL antes de confirmar.
+2. Configure `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` e `DEFAULT_FROM_EMAIL` com credenciais SMTP. Sem SMTP, o site funciona, mas não envia códigos de recuperação.
+3. Na implantação, o build instala `requirements.txt` e roda `collectstatic`; o pre-deploy roda `migrate` e cria a tabela de cache compartilhada; o processo web inicia com Gunicorn. `DJANGO_DEBUG=0`, chave gerada, hosts/origens confiáveis e conexão PostgreSQL vêm do blueprint.
+4. Crie o usuário de homologação com `python manage.py createsuperuser` usando um shell do serviço conectado ao banco de homologação. Cadastre o e-mail correto nessa conta para testar recuperação.
+5. Confira os logs de build/pre-deploy e abra o endereço HTTPS informado pelo Render. Não use dados reais de clientes em homologação.
+
+O blueprint não publica o sistema por esta alteração; a criação do ambiente e os custos dependem da conta e ficam para a equipe confirmar no provedor.
 
 ## Testes
 
@@ -48,7 +62,7 @@ Na Vercel, o `DEBUG` fica desligado por padrão. Sem `DJANGO_SECRET_KEY` ou sem 
 python manage.py test
 ```
 
-São 44 testes, incluindo os casos de aceitação da especificação (CT-01 a CT-20 e CT-31).
+São 58 testes, incluindo os casos de aceitação da especificação (CT-01 a CT-20 e CT-31) e os fluxos novos de Sprint 2.
 
 ## Organização do código
 
@@ -84,16 +98,16 @@ Meta: *"O Divino lança um serviço completo e vê o resultado."*
 - [x] US-07 Editar serviço e lançamentos (mudança externo → oficina com aviso)
 - [x] Busca pelo nome do cliente (adiantada do Sprint 2)
 
-## Sprint 2 — a fazer
+## Sprint 2
 
 - [x] US-09 Situação do serviço: concluir, reabrir, cancelar (com motivo) e histórico de eventos
 - [x] US-10 Recebimentos e lista "a receber"
 - [x] US-11 Orçamento (aprovar / recusar)
 - [x] US-12 Painel do mês
-- [ ] US-07 Excluir serviço sem recebimentos
-- [ ] US-08 Filtros por período e situação
-- [ ] RF-03 Recuperação de acesso por código
-- [ ] Deploy em homologação
+- [x] US-07 Excluir serviço sem recebimentos
+- [x] US-08 Filtros por período e situação
+- [x] RF-03 Recuperação de acesso por código
+- [x] Preparação do deploy em homologação (Render; publicação manual)
 
 ## Roteiro da demonstração (Review 1)
 

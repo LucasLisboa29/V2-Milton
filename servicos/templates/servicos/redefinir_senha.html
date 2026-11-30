@@ -1,0 +1,8 @@
+{% extends 'servicos/base.html' %}
+{% block titulo %}Redefinir senha{% endblock %}
+{% block conteudo %}
+<h1>Redefinir senha</h1>
+<p>Use o e-mail e o código recebido. O código expira em 10 minutos e permite até 5 tentativas.</p>
+<form method="post" class="cartao">{% csrf_token %}{{ form.as_p }}<button class="botao largo" type="submit">Alterar senha</button></form>
+<p><a href="{% url 'servicos:recuperar_senha' %}">Solicitar novo código</a></p>
+{% endblock %}

@@ -1,9 +1,11 @@
 """Testes de integração: telas, banco e regras que dependem de persistência."""
 
 import uuid
+import re
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.core import mail
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from servicos.models import Cliente, Configuracao, EventoServico, Recebimento, Servico, Tempo
@@ -41,8 +43,48 @@ class AcessoTest(TestCase):
         resposta = self.client.post(reverse('login'), {'username': 'divino', 'password': 'senha-de-teste-123'})
         self.assertEqual(resposta.status_code, 429)
 
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_recuperacao_por_codigo_altera_senha_e_codigo_so_pode_ser_usado_uma_vez(self):
+        usuario = User.objects.create_user('recuperacao', email='divino@example.com', password='senha-antiga-123')
+        self.client.post(reverse('servicos:recuperar_senha'), {'email': usuario.email})
+        self.assertEqual(len(mail.outbox), 1)
+        codigo = re.search(r'\b(\d{6})\b', mail.outbox[0].body).group(1)
+        url = reverse('servicos:redefinir_senha')
+        resposta = self.client.post(url, {'email': usuario.email, 'codigo': codigo,
+                                          'nova_senha1': 'Senha-nova-234!', 'nova_senha2': 'Senha-nova-234!'})
+        self.assertRedirects(resposta, reverse('login'))
+        usuario.refresh_from_db()
+        self.assertTrue(usuario.check_password('Senha-nova-234!'))
+        resposta = self.client.post(url, {'email': usuario.email, 'codigo': codigo,
+                                          'nova_senha1': 'Outra-senha-345!', 'nova_senha2': 'Outra-senha-345!'})
+        usuario.refresh_from_db()
+        self.assertTrue(usuario.check_password('Senha-nova-234!'))
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_recuperacao_nao_revela_se_email_existe(self):
+        User.objects.create_user('recuperacao', email='divino@example.com', password='senha-antiga-123')
+        existentes = self.client.post(reverse('servicos:recuperar_senha'), {'email': 'divino@example.com'}, follow=True)
+        inexistentes = self.client.post(reverse('servicos:recuperar_senha'), {'email': 'ausente@example.com'}, follow=True)
+        self.assertContains(existentes, 'Se o e-mail estiver cadastrado')
+        self.assertContains(inexistentes, 'Se o e-mail estiver cadastrado')
+        self.assertEqual(len(mail.outbox), 1)
+
 
 class ServicoTest(Base):
+    def test_exclusao_permitida_sem_recebimentos_e_rejeitada_com_recebimentos(self):
+        servico = self.criar_servico(local='OFICINA')
+        url = reverse('servicos:excluir', args=[servico.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        resposta = self.client.post(url)
+        self.assertRedirects(resposta, reverse('servicos:lista'))
+        self.assertFalse(Servico.objects.filter(pk=servico.pk).exists())
+
+        protegido = self.criar_servico(local='OFICINA', cliente='Cliente com pagamento')
+        Recebimento.objects.create(servico=protegido, valor_centavos=100, data='2026-10-20')
+        resposta = self.client.post(reverse('servicos:excluir', args=[protegido.pk]))
+        self.assertRedirects(resposta, reverse('servicos:lista'))
+        self.assertTrue(Servico.objects.filter(pk=protegido.pk).exists())
+
     def test_criar_servico_como_orcamento_pendente(self):
         self.client.post(reverse('servicos:novo'), {'cliente':'Cliente Orçamento','descricao':'Reparo','data':'2026-10-20','local':'OFICINA','como_orcamento':'on'})
         servico = Servico.objects.latest('id')
@@ -92,6 +134,21 @@ class ServicoTest(Base):
         resposta = self.client.get(reverse('servicos:lista'), {'busca': 'joao'})
         self.assertContains(resposta, 'João Pereira')
         self.assertNotContains(resposta, 'Maria Souza')
+
+    def test_filtros_por_data_situacao_e_cliente_sao_combinaveis_e_limpaveis(self):
+        servico = self.criar_servico(cliente='João filtrado')
+        servico.data = '2026-10-20'
+        servico.situacao = Servico.Situacao.CONCLUIDO
+        servico.save(update_fields=['data', 'situacao'])
+        self.criar_servico(cliente='João fora do período')
+        resposta = self.client.get(reverse('servicos:lista'), {
+            'busca': 'joao', 'data_inicio': '2026-10-01', 'data_fim': '2026-10-31',
+            'situacao': Servico.Situacao.CONCLUIDO,
+        })
+        self.assertEqual(len(resposta.context['linhas']), 1)
+        self.assertEqual(resposta.context['linhas'][0][0].pk, servico.pk)
+        limpa = self.client.get(reverse('servicos:lista'))
+        self.assertEqual(len(limpa.context['linhas']), 2)
 
     def test_edicao_com_versao_desatualizada_e_recusada(self):
         servico = self.criar_servico()
